@@ -20,7 +20,6 @@ dist/
 
 # Local application data and secrets
 /data/
-/docs/*
 .env
 .env.*
 !.env.example
