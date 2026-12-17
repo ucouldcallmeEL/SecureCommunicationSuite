@@ -334,5 +334,5 @@ port 0 and run register -> login -> send -> fetch with two clients.
 - All tests in your group pass with `STUBS[<your letter>] == False`.
 - No `from .interfaces import <function>` anywhere in your file.
 - No hard-coded keys, no plaintext passwords, no `==` on secrets (use `hmac.compare_digest`).
-- Every function has a docstring that says what it does and what it raises.
+- Every function is described in `README.md` ("Function reference"): what it does and what it raises.
 - Reviewed and merged via PR.

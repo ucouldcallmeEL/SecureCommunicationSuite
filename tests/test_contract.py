@@ -1,8 +1,3 @@
-"""
-Contract tests. They pass on the dummies (so everyone can start on day 0) and
-the SECURITY tests switch on automatically when a member's real module exists
-(STUBS[group] becomes False). Run:  pytest -v
-"""
 import hashlib
 import socket
 import threading

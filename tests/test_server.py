@@ -32,7 +32,14 @@ def test_server_register_login_send_fetch_and_encrypted_upload(monkeypatch):
             "bobby_demo", "hello securely",
         )
         messages = client.fetch(bob, bob_token, "bobby_demo", "bobby-password")
-        assert messages == [{"from": "alice_demo", "text": "hello securely"}]
+        assert messages == [{
+            "id": 1,
+            "problem": None,
+            "from": "alice_demo",
+            "text": "hello securely",
+            "verified": True,
+            "sha256": api.sha256(b"hello securely").hex(),
+        }]
 
         alice.send({
             "type": "UPLOAD_FILE",

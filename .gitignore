@@ -20,6 +20,7 @@ dist/
 
 # Local application data and secrets
 /data/
+/docs/*
 .env
 .env.*
 !.env.example
@@ -37,4 +38,4 @@ ehthumbs.db
 .idea/
 
 *.pdf
-*.docs
+*.docx

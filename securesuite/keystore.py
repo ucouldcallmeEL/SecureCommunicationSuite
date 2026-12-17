@@ -1,5 +1,3 @@
-"""Password-encrypted local key storage."""
-
 import hmac
 import json
 import os
@@ -14,15 +12,13 @@ _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _USERNAME = re.compile(r"^[A-Za-z0-9_]{3,32}$")
 
 
-def _keystore_path(username: str) -> str:
-    """Create and return the path to a user's keystore.
-
-    Raises:
-        AuthError: If username is invalid.
-        OSError: If the keystore directory cannot be created.
-    """
+def check_username(username: str) -> None:
     if not isinstance(username, str) or not _USERNAME.fullmatch(username):
         raise AuthError("invalid username")
+
+
+def _keystore_path(username: str) -> str:
+    check_username(username)
     data_dir = os.environ.get("SUITE_DATA_DIR", "data")
     directory = os.path.join(data_dir, "keystores")
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -30,12 +26,6 @@ def _keystore_path(username: str) -> str:
 
 
 def _read_entries(path: str) -> dict:
-    """Read a JSON keystore, returning an empty mapping when absent.
-
-    Raises:
-        CryptoError: If the stored JSON is malformed.
-        OSError: If an existing keystore cannot be read.
-    """
     try:
         with open(path, "r", encoding="utf-8") as source:
             entries = json.load(source)
@@ -49,11 +39,6 @@ def _read_entries(path: str) -> dict:
 
 
 def _atomic_write(path: str, content: str) -> None:
-    """Atomically replace a keystore file and restrict its permissions.
-
-    Raises:
-        OSError: If the temporary file cannot be written or replaced.
-    """
     temporary = path + ".tmp"
     try:
         with open(temporary, "w", encoding="utf-8") as output:
@@ -67,30 +52,40 @@ def _atomic_write(path: str, content: str) -> None:
             os.unlink(temporary)
 
 
-def keystore_save(username: str, password: str, name: str, key: bytes) -> None:
-    """Encrypt and atomically store a named key using a password-derived key.
+def _encrypt_entry(username: str, password: str, name: str, key: bytes) -> dict:
+    salt = os.urandom(SALT_LEN)
+    derived_key = api.derive_key(password, salt)
+    aad = f"{username}:{name}".encode("utf-8")
+    return {
+        "salt": b64e(salt),
+        "check": b64e(api.sha256(derived_key + b"verify")),
+        "blob": b64e(api.aes_encrypt(derived_key, key, aad=aad)),
+    }
 
-    Raises:
-        AuthError: If the username, password, or key name is invalid.
-        CryptoError: If key derivation or encryption fails.
-        OSError: If the keystore cannot be written.
-    """
+
+def _decrypt_entry(username: str, password: str, name: str, entry: dict) -> bytes:
+    try:
+        salt = b64d(entry["salt"])
+        check = b64d(entry["check"])
+        blob = b64d(entry["blob"])
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise CryptoError("keystore entry is invalid") from exc
+    if len(salt) != SALT_LEN:
+        raise CryptoError("keystore entry has an invalid salt")
+
+    derived_key = api.derive_key(password, salt)
+    if not hmac.compare_digest(api.sha256(derived_key + b"verify"), check):
+        raise AuthError("wrong password")
+    return api.aes_decrypt(derived_key, blob, aad=f"{username}:{name}".encode("utf-8"))
+
+
+def keystore_save(username: str, password: str, name: str, key: bytes) -> None:
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise AuthError("invalid key name")
     if not isinstance(password, str) or not isinstance(key, bytes):
         raise AuthError("invalid keystore input")
-    salt = os.urandom(SALT_LEN)
-    derived_key = api.derive_key(password, salt)
-    aad = f"{username}:{name}".encode("utf-8")
-    blob = api.aes_encrypt(derived_key, key, aad=aad)
-    check = api.sha256(derived_key + b"verify")
-    entry = {
-        "salt": b64e(salt),
-        "check": b64e(check),
-        "blob": b64e(blob),
-    }
-
     path = _keystore_path(username)
+    entry = _encrypt_entry(username, password, name, key)
     with _LOCK:
         entries = _read_entries(path)
         entries[name] = entry
@@ -98,35 +93,35 @@ def keystore_save(username: str, password: str, name: str, key: bytes) -> None:
 
 
 def keystore_load(username: str, password: str, name: str) -> bytes:
-    """Load a key from the keystore.
-
-    Raises:
-        KeyError: If the named key does not exist.
-        AuthError: If the username, name, or password is invalid.
-        CryptoError: If the stored keystore entry is malformed.
-        IntegrityError: If the encrypted key was tampered with.
-        OSError: If the keystore cannot be read.
-    """
     if not isinstance(name, str) or not _NAME.fullmatch(name):
         raise AuthError("invalid key name")
+    with _LOCK:
+        entry = _read_entries(_keystore_path(username)).get(name)
+    if entry is None:
+        raise KeyError(name)
+    return _decrypt_entry(username, password, name, entry)
+
+
+def keystore_list(username: str) -> list[str]:
+    with _LOCK:
+        return sorted(_read_entries(_keystore_path(username)))
+
+
+def keystore_delete(username: str, name: str) -> None:
     path = _keystore_path(username)
     with _LOCK:
         entries = _read_entries(path)
-        entry = entries.get(name)
-    if entry is None:
-        raise KeyError(name)
-    try:
-        salt = b64d(entry["salt"])
-        check = b64d(entry["check"])
-        blob = b64d(entry["blob"])
-    except (KeyError, TypeError, ValueError, UnicodeError) as exc:
-        raise CryptoError("keystore entry is invalid") from exc
-    if len(salt) != SALT_LEN:
-        raise CryptoError("keystore entry has an invalid salt")
+        if entries.pop(name, None) is not None:
+            _atomic_write(path, json.dumps(entries, sort_keys=True))
 
-    derived_key = api.derive_key(password, salt)
-    expected_check = api.sha256(derived_key + b"verify")
-    if not hmac.compare_digest(expected_check, check):
-        raise AuthError("wrong password")
-    aad = f"{username}:{name}".encode("utf-8")
-    return api.aes_decrypt(derived_key, blob, aad=aad)
+
+def keystore_change_password(username: str, old: str, new: str) -> None:
+    path = _keystore_path(username)
+    with _LOCK:
+        entries = {
+            name: _encrypt_entry(
+                username, new, name, _decrypt_entry(username, old, name, entry)
+            )
+            for name, entry in _read_entries(path).items()
+        }
+        _atomic_write(path, json.dumps(entries, sort_keys=True))

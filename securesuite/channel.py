@@ -1,5 +1,3 @@
-"""Length-prefixed framing and authenticated, replay-protected TCP channels."""
-
 import json
 import socket
 import struct
@@ -11,12 +9,6 @@ SOCKET_TIMEOUT_SECONDS = 30
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
-    """Read exactly n bytes.
-
-    Raises:
-        ConnectionError: If the peer disconnects before n bytes arrive.
-        OSError: If the socket read fails.
-    """
     chunks = bytearray()
     while len(chunks) < n:
         chunk = sock.recv(n - len(chunks))
@@ -27,13 +19,6 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 
 
 def send_frame(sock: socket.socket, data: bytes) -> None:
-    """Send one frame with a four-byte big-endian length prefix.
-
-    Raises:
-        TypeError: If data is not bytes.
-        ValueError: If data exceeds MAX_FRAME.
-        OSError: If the socket write fails.
-    """
     if not isinstance(data, bytes):
         raise TypeError("frame data must be bytes")
     if len(data) > MAX_FRAME:
@@ -42,12 +27,6 @@ def send_frame(sock: socket.socket, data: bytes) -> None:
 
 
 def recv_frame(sock: socket.socket) -> bytes:
-    """Receive one complete frame and reject frames over MAX_FRAME.
-
-    Raises:
-        ConnectionError: If the frame is too large or the peer disconnects.
-        OSError: If the socket read fails.
-    """
     (length,) = struct.unpack(">I", _recv_exact(sock, 4))
     if length > MAX_FRAME:
         raise ConnectionError("frame too large")
@@ -55,14 +34,7 @@ def recv_frame(sock: socket.socket) -> bytes:
 
 
 class SecureChannel:
-    """Exchange JSON objects over a socket with AEAD and sequence checks."""
-
     def __init__(self, sock: socket.socket, session_key: bytes, is_client: bool = False):
-        """Create a channel with direction-specific keys.
-
-        Raises:
-            ValueError: If session_key is not 32 bytes.
-        """
         if not isinstance(session_key, bytes) or len(session_key) != 32:
             raise ValueError("session key must be 32 bytes")
         self.sock = sock
@@ -74,13 +46,6 @@ class SecureChannel:
         self.recv_seq = 0
 
     def send(self, obj: dict) -> None:
-        """Encrypt and send a JSON object with the next sequence number.
-
-        Raises:
-            TypeError: If obj is not a dictionary or cannot be serialized.
-            ValueError: If the encrypted message exceeds MAX_FRAME.
-            OSError: If the socket write fails.
-        """
         if not isinstance(obj, dict):
             raise TypeError("channel messages must be dictionaries")
         payload = dict(obj, seq=self.send_seq)
@@ -89,13 +54,6 @@ class SecureChannel:
         self.send_seq += 1
 
     def recv(self) -> dict:
-        """Receive and authenticate the next in-order JSON object.
-
-        Raises:
-            IntegrityError: If authentication, JSON decoding, or sequence checks fail.
-            ConnectionError: If the peer disconnects or sends an oversized frame.
-            OSError: If the socket read fails.
-        """
         try:
             plaintext = api.aes_decrypt(self.recv_key, recv_frame(self.sock))
             obj = json.loads(plaintext.decode("utf-8"))
@@ -115,13 +73,6 @@ class SecureChannel:
 def server_handshake(
     sock: socket.socket, server_priv: bytes, server_pub: bytes
 ) -> SecureChannel:
-    """Send the server key, unwrap the client session key, and start a channel.
-
-    Raises:
-        CryptoError: If the wrapped session key cannot be decrypted.
-        ConnectionError: If the client disconnects during the handshake.
-        OSError: If a socket operation fails.
-    """
     sock.settimeout(SOCKET_TIMEOUT_SECONDS)
     api.send_frame(sock, server_pub)
     session_key = api.unwrap_key(server_priv, api.recv_frame(sock))
@@ -129,14 +80,6 @@ def server_handshake(
 
 
 def client_handshake(sock: socket.socket, pinned_fingerprint: str) -> SecureChannel:
-    """Verify the pinned server key and establish a client-side channel.
-
-    Raises:
-        IntegrityError: If the server fingerprint does not match.
-        CryptoError: If session-key wrapping fails.
-        ConnectionError: If the server disconnects during the handshake.
-        OSError: If a socket operation fails.
-    """
     sock.settimeout(SOCKET_TIMEOUT_SECONDS)
     server_pub = api.recv_frame(sock)
     if api.fingerprint(server_pub) != pinned_fingerprint:
